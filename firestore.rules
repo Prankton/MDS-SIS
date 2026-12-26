@@ -1,0 +1,114 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(data) {
+      return isSignedIn() && data.ownerId == request.auth.uid;
+    }
+
+    function isCreatingOwn() {
+      return isSignedIn() && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    function isKeepingOwner() {
+      return request.resource.data.ownerId == resource.data.ownerId;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function hasNoSku() {
+      return !('sku' in request.resource.data);
+    }
+
+    function validProduct() {
+      let d = request.resource.data;
+      return hasNoSku()
+        && d.name is string
+        && d.name.size() > 0
+        && d.name.size() <= 150
+        && d.pcsPerPack is int
+        && d.pcsPerPack >= 1
+        && (!('sellingPricePack' in d) || d.sellingPricePack == null || isNonNegNumber(d.sellingPricePack))
+        && (!('sellingPricePcs' in d) || d.sellingPricePcs == null || isNonNegNumber(d.sellingPricePcs))
+        && (!('costPricePack' in d) || d.costPricePack == null || isNonNegNumber(d.costPricePack))
+        && (!('costPricePcs' in d) || d.costPricePcs == null || isNonNegNumber(d.costPricePcs))
+        && (!('stockPcs' in d) || d.stockPcs == null || isNonNegNumber(d.stockPcs));
+    }
+
+    function validStore() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 150;
+    }
+
+    function validExpiryBatch() {
+      let d = request.resource.data;
+      return d.storeId is string
+        && d.productId is string
+        && d.expiryDate is string
+        && isNonNegNumber(d.qtyPcs);
+    }
+
+    function validSalesTx() {
+      let d = request.resource.data;
+      return d.channel in ['spreading', 'pasar_sabtu']
+        && d.paymentStatus in ['lunas', 'tempo']
+        && d.items is list
+        && isNonNegNumber(d.totalRevenue)
+        && isNonNegNumber(d.totalCost)
+        && isNonNegNumber(d.paidAmount);
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if false;
+    }
+
+    match /stores/{storeId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isCreatingOwn() && validStore();
+      allow update: if isOwner(resource.data) && isKeepingOwner() && validStore();
+    }
+
+    match /products/{productId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isCreatingOwn() && validProduct();
+      allow update: if isOwner(resource.data) && isKeepingOwner() && validProduct();
+    }
+
+    match /visits/{visitId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isCreatingOwn();
+      allow update: if isOwner(resource.data) && isKeepingOwner();
+    }
+
+    match /expired_batches/{batchId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isCreatingOwn() && validExpiryBatch();
+      allow update: if isOwner(resource.data) && isKeepingOwner() && validExpiryBatch();
+    }
+
+    match /orders/{orderId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isCreatingOwn();
+      allow update: if isOwner(resource.data) && isKeepingOwner();
+    }
+
+    match /daily_loads/{loadId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isCreatingOwn();
+      allow update: if isOwner(resource.data) && isKeepingOwner();
+    }
+
+    match /sales_transactions/{txId} {
+      allow read, delete: if isOwner(resource.data);
+      allow create: if isCreatingOwn() && validSalesTx();
+      allow update: if isOwner(resource.data) && isKeepingOwner() && validSalesTx();
+    }
+  }
+}
